@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { WebRTCManager } from '../utils/webrtc';
 
-const VideoCanvas = ({ onGestureDetect, onTranslation, isMicOn, isCameraOn, roomId }) => {
+const VideoCanvas = ({ onGestureDetect, onTranslation, onRemoteTranslation, isMicOn, isCameraOn, roomId }) => {
     const localVideoRef = useRef(null);
     const remoteVideoRef = useRef(null);
     const hiddenCanvasRef = useRef(null);
@@ -17,23 +17,26 @@ const VideoCanvas = ({ onGestureDetect, onTranslation, isMicOn, isCameraOn, room
                 const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
                 if (localVideoRef.current) localVideoRef.current.srcObject = stream;
 
-                // Initialize connection to FastAPI backend (assuming running on localhost:8000)
+                // Initialize connection to FastAPI backend dynamically
                 const clientId = `peer-${Math.floor(Math.random() * 1000)}`;
-                const manager = new WebRTCManager('ws://localhost:8000/ws/signal', roomId, clientId, (remoteStream) => {
+                const wsHost = window.location.hostname;
+                const manager = new WebRTCManager(`ws://${wsHost}:8000/ws/signal`, roomId, clientId, 
+                (remoteStream) => {
                     if (remoteVideoRef.current) {
                         remoteVideoRef.current.srcObject = remoteStream;
                         setIsConnected(true);
                     }
+                }, 
+                (remoteText) => {
+                    // Send to dashboard transcript
+                    if (onRemoteTranslation) onRemoteTranslation(remoteText);
                 });
 
                 await manager.start(stream);
                 rtcManagerRef.current = manager;
 
-                // Simulate initiating a call after a delay for testing
-                setTimeout(() => manager.initiateCall(), 2000);
-
                 // Initialize ML WebSocket Connection
-                mlWsRef.current = new WebSocket('ws://localhost:8000/ws/video');
+                mlWsRef.current = new WebSocket(`ws://${wsHost}:8000/ws/video`);
 
                 mlWsRef.current.onopen = () => {
                     console.log('Connected to ML Pipeline via WebSocket');
@@ -50,10 +53,16 @@ const VideoCanvas = ({ onGestureDetect, onTranslation, isMicOn, isCameraOn, room
                             const now = Date.now();
                             const last = lastTranslationRef.current;
 
-                            // Only push a new translation if it's different, OR if 3 seconds have passed
-                            if (data.translation !== last.text || (now - last.time) > 3000) {
-                                onTranslation(data.translation);
-                                lastTranslationRef.current = { text: data.translation, time: now };
+                            if (data.translation !== "Thinking...") {
+                                const isCooldownPassed = (now - last.time) > 4000;
+                                
+                                // FORCE a strict 4-second minimum cooldown between ANY log entry!
+                                // This completely eliminates "Good/Yes" spam matching the user's manual sign speed.
+                                if (isCooldownPassed) {
+                                    if (rtcManagerRef.current) rtcManagerRef.current.sendChat(data.translation);
+                                    onTranslation(data.translation);
+                                    lastTranslationRef.current = { text: data.translation, time: now };
+                                }
                             }
                         }
                     }
@@ -93,10 +102,17 @@ const VideoCanvas = ({ onGestureDetect, onTranslation, isMicOn, isCameraOn, room
 
         initWebRTC();
 
+        // Listen for Voice Transcripts to broadcast
+        const handleSendRemoteChat = (e) => {
+            if (rtcManagerRef.current) rtcManagerRef.current.sendChat(e.detail);
+        };
+        window.addEventListener('sendRemoteChat', handleSendRemoteChat);
+
         return () => {
             if (rtcManagerRef.current) rtcManagerRef.current.stop();
             if (mlWsRef.current) mlWsRef.current.close();
             if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+            window.removeEventListener('sendRemoteChat', handleSendRemoteChat);
         };
     }, []);
 

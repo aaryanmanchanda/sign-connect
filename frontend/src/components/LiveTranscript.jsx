@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 
-const LiveTranscript = ({ transcript = [] }) => {
+const LiveTranscript = ({ transcript = [], liveSpeechDraft = '' }) => {
     const scrollRef = useRef(null);
     const [isTTSActive, setIsTTSActive] = useState(true);
 
@@ -112,6 +112,19 @@ const LiveTranscript = ({ transcript = [] }) => {
                         </div>
                     </div>
                 ))}
+
+                {/* Live Speech Draft Visualization */}
+                {liveSpeechDraft && (
+                    <div className="flex flex-col items-end text-right opacity-60 animate-in fade-in duration-300">
+                        <div className="flex items-center gap-2 mb-1.5 px-0.5">
+                            <span className="text-[10px] uppercase font-bold text-slate-500 tracking-widest">You (Listening...)</span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-yellow-500 animate-pulse"></span>
+                        </div>
+                        <div className="relative px-4 py-3 rounded-2xl text-sm transition-all bg-yellow-500/10 text-yellow-500 border border-yellow-500/20 rounded-tr-sm italic">
+                            {liveSpeechDraft}
+                        </div>
+                    </div>
+                )}
             </div>
 
             {/* Footer Status */}

@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import "regenerator-runtime/runtime";
+import SpeechRecognition, { useSpeechRecognition } from 'react-speech-recognition';
 import VideoCanvas from './VideoCanvas';
 import Sidebar from './Sidebar';
 import Toolbar from './Toolbar';
@@ -20,6 +22,58 @@ const Dashboard = ({ roomId }) => {
         return () => clearInterval(timer);
     }, []);
 
+    // Speech Recognition via React Library
+    const { transcript: speechTranscript, browserSupportsSpeechRecognition, resetTranscript } = useSpeechRecognition();
+
+    // Push live draft into the arrays cleanly if needed, but primarily hook via user triggers
+    useEffect(() => {
+        if (!browserSupportsSpeechRecognition) {
+            setTranscript(prev => [...prev, {
+                id: Date.now() + Math.random(),
+                speaker: 'System',
+                text: 'Warning: Browser does not support native Speech API. Edge or Chrome is highly recommended.',
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            }]);
+            return;
+        }
+
+        // On first mount, if mic is default ON, we must attempt to start.
+        // Chrome might still block it until the user physically clicks.
+        if (isMicOn) {
+            try {
+                SpeechRecognition.startListening({ continuous: true });
+            } catch (e) {
+                console.error("Auto-start blocked by browser. Please toggle mic.", e);
+            }
+        }
+    }, []);
+
+    // Commit speech strings functionally based on user pauses
+    useEffect(() => {
+        if (!speechTranscript || !speechTranscript.trim()) return;
+
+        // Debounce: Wait for user to pause for 0.6 seconds before solidifying the sentence
+        const timeout = setTimeout(() => {
+            const finalSpeech = speechTranscript.trim();
+            const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            
+            setTranscript(prev => [
+                ...prev,
+                {
+                    id: Date.now() + Math.random(),
+                    speaker: 'You (Voice)',
+                    text: finalSpeech,
+                    time: now
+                }
+            ]);
+
+            window.dispatchEvent(new CustomEvent('sendRemoteChat', { detail: finalSpeech }));
+            resetTranscript(); // Wipe buffer ready for next phrase
+        }, 600);
+
+        return () => clearTimeout(timeout);
+    }, [speechTranscript, resetTranscript]);
+
     const formatTime = (seconds) => {
         const mins = Math.floor(seconds / 60);
         const secs = seconds % 60;
@@ -28,6 +82,8 @@ const Dashboard = ({ roomId }) => {
 
     // Handle incoming translation strings from the ML Pipeline (VideoCanvas)
     const handleTranslation = (text) => {
+        if (!text || text === "Thinking...") return; // Filter out passive states
+        
         const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setTranscript(prev => [
             ...prev,
@@ -41,6 +97,27 @@ const Dashboard = ({ roomId }) => {
         
         // Optional: Trigger browser TTS if enabled
         if (window.speechSynthesis) {
+            // Uncomment to speak signs
+            // const utterance = new SpeechSynthesisUtterance(text);
+            // utterance.rate = 1.1;
+            // window.speechSynthesis.speak(utterance);
+        }
+    };
+
+    const handleRemoteTranslation = (text) => {
+        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setTranscript(prev => [
+            ...prev,
+            {
+                id: Date.now(),
+                speaker: 'Remote Peer',
+                text: text,
+                time: now
+            }
+        ]);
+        
+        // Trigger browser TTS for remote peer
+        if (window.speechSynthesis) {
             const utterance = new SpeechSynthesisUtterance(text);
             utterance.rate = 1.1;
             window.speechSynthesis.speak(utterance);
@@ -52,7 +129,15 @@ const Dashboard = ({ roomId }) => {
             {/* Top Header / Toolbar */}
             <Toolbar
                 isMicOn={isMicOn}
-                onToggleMic={() => setIsMicOn(!isMicOn)}
+                onToggleMic={() => {
+                    const next = !isMicOn;
+                    setIsMicOn(next);
+                    if (next) {
+                        SpeechRecognition.startListening({ continuous: true });
+                    } else {
+                        SpeechRecognition.stopListening();
+                    }
+                }}
                 isCameraOn={isCameraOn}
                 onToggleCamera={() => setIsCameraOn(!isCameraOn)}
                 roomId={roomId}
@@ -65,6 +150,7 @@ const Dashboard = ({ roomId }) => {
                     <VideoCanvas
                         onGestureDetect={setIsGestureDetected}
                         onTranslation={handleTranslation}
+                        onRemoteTranslation={handleRemoteTranslation}
                         isMicOn={isMicOn}
                         isCameraOn={isCameraOn}
                         roomId={roomId}
@@ -83,7 +169,12 @@ const Dashboard = ({ roomId }) => {
 
                 {/* Communication Sidebar (The Void Style) */}
                 <div className="w-[380px] h-full flex flex-col gap-4">
-                    <Sidebar isGestureDetected={isGestureDetected} transcript={transcript} setTranscript={setTranscript} />
+                    <Sidebar 
+                        isGestureDetected={isGestureDetected} 
+                        transcript={transcript} 
+                        setTranscript={setTranscript} 
+                        liveSpeechDraft={speechTranscript}
+                    />
                 </div>
             </div>
 

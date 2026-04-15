@@ -6,6 +6,8 @@ import uuid
 import cv2
 import numpy as np
 import base64
+import asyncio
+import json
 from ml_pipeline import SignGestureAnalyzer
 
 app = FastAPI(title="SignConnect Backend")
@@ -31,6 +33,10 @@ class ConnectionManager:
             self.rooms[room_id] = {}
         self.rooms[room_id][client_id] = websocket
         print(f"Client {client_id} joined room {room_id}")
+        
+        # Notify others in the room that a new peer joined
+        join_msg = json.dumps({"type": "peer_joined", "client_id": client_id})
+        await self.broadcast_except(join_msg, room_id, client_id)
 
     def disconnect(self, room_id: str, client_id: str):
         if room_id in self.rooms and client_id in self.rooms[room_id]:
@@ -64,27 +70,33 @@ async def video_endpoint(websocket: WebSocket):
             # Receive base64 encoded image frame
             data = await websocket.receive_text()
             
-            # Decode image
-            img_data = base64.b64decode(data.split(',')[1])
-            nparr = np.frombuffer(img_data, np.uint8)
-            frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            
-            if frame is not None:
-                # Process frame
-                annotated_image, keypoints, translation_text = analyzer.process_frame(frame)
+            try:
+                # Decode image
+                img_data = base64.b64decode(data.split(',')[1])
+                nparr = np.frombuffer(img_data, np.uint8)
+                frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
                 
-                # Check if hands are detected
-                hands_detected = np.any(keypoints[-126:]) 
-                
-                payload = {
-                    "status": "success",
-                    "hands_detected": bool(hands_detected)
-                }
-                
-                if translation_text:
-                    payload["translation"] = translation_text
+                if frame is not None:
+                    # Process frame synchronously. MediaPipe crashes if run in a different thread than initialization
+                    annotated_image, keypoints, translation_text = analyzer.process_frame(frame)
                     
-                await websocket.send_json(payload)
+                    # Check if hands are detected
+                    hands_detected = np.any(keypoints[-126:]) 
+                    
+                    payload = {
+                        "status": "success",
+                        "hands_detected": bool(hands_detected)
+                    }
+                    
+                    if translation_text:
+                        payload["translation"] = translation_text
+                        
+                    await websocket.send_json(payload)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                # Continue processing future frames even if one frame throws an exception
+                pass
     except WebSocketDisconnect:
         print("Video client disconnected")
 

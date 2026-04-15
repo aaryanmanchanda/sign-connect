@@ -1,9 +1,10 @@
 export class WebRTCManager {
-    constructor(signalingUrl, roomId, clientId, onRemoteStream) {
+    constructor(signalingUrl, roomId, clientId, onRemoteStream, onChatMessage = null) {
         this.signalingUrl = signalingUrl;
         this.roomId = roomId;
         this.clientId = clientId;
         this.onRemoteStream = onRemoteStream;
+        this.onChatMessage = onChatMessage;
         this.peerConnection = null;
         this.ws = null;
         this.localStream = null;
@@ -34,6 +35,12 @@ export class WebRTCManager {
                 await this.handleAnswer(data);
             } else if (data.type === 'candidate') {
                 await this.handleCandidate(data);
+            } else if (data.type === 'peer_joined') {
+                await this.initiateCall();
+            } else if (data.type === 'chat') {
+                if (this.onChatMessage) {
+                    this.onChatMessage(data.text);
+                }
             }
         };
     }
@@ -112,6 +119,12 @@ export class WebRTCManager {
         }
         if (this.localStream) {
             this.localStream.getTracks().forEach(track => track.stop());
+        }
+    }
+
+    sendChat(text) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: 'chat', text: text }));
         }
     }
 }
